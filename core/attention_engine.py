@@ -214,16 +214,16 @@ class AttentionEngine:
             self._smoothed_score = raw_score
             self._ema_initialized = True
         else:
-            threshold = 1.0  
             step_size = 0.65
 
             diff = raw_score - self._smoothed_score
 
-            if abs(diff) > threshold:
-                if diff > 0:
-                    self._smoothed_score = min(100, self._smoothed_score + step_size)
-                else:
-                    self._smoothed_score = max(0, self._smoothed_score - step_size)
+            if abs(diff) <= step_size:
+                self._smoothed_score = raw_score   # snap, no overshoot
+            elif diff > 0:
+                self._smoothed_score += step_size
+            else:
+                self._smoothed_score -= step_size
 
         # print(self._smoothed_score)
 

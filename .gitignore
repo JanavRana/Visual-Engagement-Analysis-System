@@ -17,3 +17,6 @@ face_landmarker.task
 # OS files
 .DS_Store
 Thumbs.db
+
+reports/
+sessions/

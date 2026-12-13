@@ -106,6 +106,31 @@ IRIS_CONTOURS = (
     + list(FLC.FACE_LANDMARKS_RIGHT_IRIS)
 )
 
+from enum import IntEnum
+
+class ViewMode(IntEnum):
+    MINIMAL = 1   # attention % + calibration only
+    FACE    = 2   # + mesh, gaze lines, head-pose axes
+    FULL    = 3   # + blink / gaze / head-pose text panels, FPS
+
+
+def ask_view_mode() -> ViewMode:
+    print("\nChoose what to show on the webcam window:")
+    print("  1 - Minimal       (attention % and calibration only)")
+    print("  2 - Face overlay  (+ face mesh, gaze lines, head-pose axes)")
+    print("  3 - Full debug    (+ blink, gaze, head-pose and FPS text)")
+    print("You can change this later by pressing 'm' in the window.")
+    while True:
+        choice = input("Enter 1, 2 or 3 [default 1]: ").strip() or "1"
+        if choice in ("1", "2", "3"):
+            return ViewMode(int(choice))
+        print("Invalid choice, please enter 1, 2 or 3.")
+
+
+def draw_mode_hint(frame_bgr: np.ndarray, mode: ViewMode) -> None:
+    text = f"View {mode.value}/3  |  m: change  q: quit"
+    cv2.putText(frame_bgr, text, (FRAME_WIDTH - 250, FRAME_HEIGHT - 10),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.4, (200, 200, 200), 1, cv2.LINE_AA)
 
 def download_model(path: str, url: str) -> None:
     """
@@ -367,6 +392,9 @@ def main() -> None:
     session_logger = SessionLogger()          # auto-names file → sessions/session_YYYYMMDD_HHMMSS.csv
     _last_log_s    = 0.0                      # throttle tracker
 
+    view_mode = ask_view_mode()
+    prev_timestamp_s = 0.0      # also replaces the 'in dir()' hack below
+
     print("[INFO] Pipeline initialised — showing live feed.")
     print("       Green mesh = face detected.  Red text = no face found.")
 
@@ -407,7 +435,7 @@ def main() -> None:
 
             pose_result  = head_pose.update(processor, timestamp_s)
 
-            dt_s = timestamp_s - prev_timestamp_s if 'prev_timestamp_s' in dir() else 1/15
+            dt_s = timestamp_s - prev_timestamp_s if prev_timestamp_s > 0 else 1 / 15
             prev_timestamp_s = timestamp_s
 
             attention_result = attention_eng.update(
@@ -422,36 +450,39 @@ def main() -> None:
                 )
                 _last_log_s = timestamp_s
 
-            if SHOW_FACE_MESH:
-                face_found = draw_face_mesh(resized_frame, result)
-            else:
-                face_found = processor.is_valid
+            face_found = processor.is_valid
 
-
-            # FPS: simple delta-time (no rolling average needed for a
-            # live display; a 1-frame delta is stable enough at 10-15 FPS).
+            # FPS: simple delta-time
             now = time.monotonic()
             fps = 1.0 / max(now - prev_time_s, 1e-6)
             prev_time_s = now
 
-            # Existing overlay + new blink overlay
-            draw_overlay(resized_frame, fps, face_found)
-            draw_blink_overlay(resized_frame, blink_result) 
+            # ── Mode 2+: overlays drawn on the face ──────────────────
+            if view_mode >= ViewMode.FACE:
+                if SHOW_FACE_MESH:
+                    draw_face_mesh(resized_frame, result)
+                draw_gaze_visualization(resized_frame, processor)
+                head_pose.draw_debug_axes(resized_frame)
 
-            draw_gaze_visualization(resized_frame, processor)
-            draw_gaze_overlay(resized_frame, gaze_result)
+            # ── Mode 3: text information panels ──────────────────────
+            if view_mode == ViewMode.FULL:
+                draw_overlay(resized_frame, fps, face_found)
+                draw_blink_overlay(resized_frame, blink_result)
+                draw_gaze_overlay(resized_frame, gaze_result)
+                draw_headpose_overlay(resized_frame, pose_result)
 
-            draw_headpose_overlay(resized_frame, pose_result)
-            head_pose.draw_debug_axes(resized_frame)   # optional: remove once validated
+            # ── Always visible ───────────────────────────────────────
             draw_attention_overlay(resized_frame, attention_result)
+            draw_mode_hint(resized_frame, view_mode)
 
             cv2.imshow(WINDOW_NAME, resized_frame)
 
-            # waitKey(1) keeps the GUI event loop alive.
-            # 'q' exits cleanly; ESC (27) is also caught as a convenience.
             key = cv2.waitKey(1) & 0xFF
             if key in (ord('q'), 27):
                 break
+            if key == ord('m'):
+                view_mode = ViewMode(view_mode % 3 + 1)   # 1 -> 2 -> 3 -> 1
+
 
     except KeyboardInterrupt:
         print("\n[INFO] Interrupted by Ctrl+C.")
